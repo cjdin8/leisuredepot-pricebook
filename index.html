@@ -135,6 +135,8 @@ label.fl{font-family:var(--sc);font-size:12px;letter-spacing:.09em;text-transfor
 .db textarea{resize:vertical;min-height:56px}
 .df{padding:0 15px 15px;display:flex;gap:8px}
 .msg{font-size:13px;padding:0 15px 13px}
+.consent{display:flex;align-items:flex-start;gap:10px;font-size:12.5px;line-height:1.45;color:var(--muted);cursor:pointer}
+.consent input{flex:none;width:18px;height:18px;margin:1px 0 0}
 .msg.err{color:var(--stop)}.msg.ok{color:var(--save)}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 </style>
@@ -193,6 +195,7 @@ label.fl{font-family:var(--sc);font-size:12px;letter-spacing:.09em;text-transfor
       <div><label class="fl" for="cEmail">Email</label><input id="cEmail" type="email"></div>
       <p class="fl" style="margin:0;font-weight:400">Phone or email is needed to send the quote to the CRM.</p>
       <div><label class="fl" for="cNotes">Notes</label><textarea id="cNotes"></textarea></div>
+      <label class="consent"><input type="checkbox" id="cSms"><span><b>Customer agreed to texts.</b> Check only if you asked and they said yes to texts from Leisure Depot about this quote and offers (msg &amp; data rates may apply, reply STOP to opt out). Leave unchecked otherwise.</span></label>
     </div>
     <p class="msg" id="dMsg" hidden></p>
     <div class="df">
@@ -218,7 +221,7 @@ const CONFIG={
   FEED_FABRICS: SHEET+'372463616',    // lf_fabrics
   THUMBS      : '/lf_thumbs/',
   QUOTE_EMAIL : '',   // shop address cc'd on every customer quote — e.g. shop@myleisuredepot.com
-  LEAD_API    : 'https://leisuredepot-spa-studio.netlify.app/api/lead',  // shared GHL lead endpoint (Spa Studio site). Empty = CRM step skipped.
+  LEAD_API    : '/api/lead',  // this site's function -> GHL Lead Intake Router webhook. Empty = CRM step skipped.
   DEFAULT_DISCOUNT_PCT: 0,    // slider starts at retail (no discount)
   MAX_DISCOUNT_PCT: 20,       // slider ceiling
   MAP15_CAP_PCT: 15           // hard ceiling for map_max_15_below collections
@@ -880,7 +883,8 @@ doSend.onclick=async function(){
      Wiping a quote that failed to send would lose the rep's work. */
   if(!bad){
     setTimeout(function(){dlg.close();quote=[];drawQuote();
-      ['cName','cPhone','cEmail','cNotes'].forEach(id=>document.getElementById(id).value='');},1200);
+      ['cName','cPhone','cEmail','cNotes'].forEach(id=>document.getElementById(id).value='');
+      document.getElementById('cSms').checked=false;},1200);
   }
   doSend.disabled=false;
 };
@@ -893,10 +897,16 @@ async function postLead(payload){
   let list=0,net=0;payload.lines.forEach(l=>{list+=l.list_total||0;net+=(l.net_total==null?l.list_total:l.net_total)||0;});
   const vendors=[...new Set(payload.lines.map(l=>l.vendor))];
   const umb=vendors.indexOf('Frankford Umbrellas')>-1, furn=vendors.some(v=>v!=='Frankford Umbrellas');
-  const src=(function(){let v=new URLSearchParams(location.search).get('src')||'';try{if(v)sessionStorage.setItem('ld_src',v);else v=sessionStorage.getItem('ld_src')||''}catch(e){}return v;})();
+  /* ?src= (e.g. ?src=expo) and utm_* are kept for the session; only safe src values are kept. */
+  const attr=(function(){const q=new URLSearchParams(location.search),o={};
+    ['src','utm_source','utm_medium','utm_campaign'].forEach(function(k){let v=(q.get(k)||'').trim();
+      if(k==='src'){v=v.toLowerCase();if(v&&!/^[a-z0-9-]{1,30}$/.test(v))v='';}else v=v.slice(0,100);
+      try{if(v)sessionStorage.setItem('ld_'+k,v);else v=sessionStorage.getItem('ld_'+k)||'';}catch(e){}
+      if(v)o[k]=v;});return o;})();
   try{
     const r=await fetch(CONFIG.LEAD_API,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
-      tool:'Price Book', source:src,
+      tool:'Price Book', tool_id:'pricebook', ...attr, src:attr.src||'',
+      sms_consent:document.getElementById('cSms').checked, page_url:location.href,
       name:c.name, phone:c.phone, email:c.email, notes:c.notes,
       interests:[furn?'Outdoor Furniture':null,umb?'Umbrellas':null].filter(Boolean),
       models:payload.lines.map(l=>l.qty+'× '+l.description+' ('+l.vendor+' '+l.sku+(l.option?', '+l.option:'')+')').join('; '),
